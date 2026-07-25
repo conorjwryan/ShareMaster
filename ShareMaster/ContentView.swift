@@ -1015,20 +1015,31 @@ struct ContentView: View {
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
-        NSApp.activate(ignoringOtherApps: true)
-        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
-            panel.beginSheetModal(for: window) { response in
-                guard response == .OK else { return }
-                Task { @MainActor in
-                    await uploadFiles(panel.urls, to: destination, keyPrefix: keyPrefix)
-                }
+
+        // An unpinned popover normally closes on any click outside it. The
+        // open panel is a separate native window, so its first click was also
+        // being treated as an outside click: the popover closed underneath
+        // the sheet and left the panel's modal session unusable until restart.
+        // Keep this popover alive only for the lifetime of the picker.
+        let wasTemporarilyPinned = config.temporaryPinPopover
+        config.temporaryPinPopover = true
+
+        let handleResponse: (NSApplication.ModalResponse) -> Void = { response in
+            if !wasTemporarilyPinned {
+                config.temporaryPinPopover = false
             }
-        } else {
-            let response = panel.runModal()
             guard response == .OK else { return }
             Task { @MainActor in
                 await uploadFiles(panel.urls, to: destination, keyPrefix: keyPrefix)
             }
+        }
+
+        NSApp.activate(ignoringOtherApps: true)
+        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+            panel.beginSheetModal(for: window, completionHandler: handleResponse)
+        } else {
+            let response = panel.runModal()
+            handleResponse(response)
         }
     }
 

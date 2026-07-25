@@ -39,6 +39,8 @@ The brand logo (`ShareMasterLogo`) renders the `LogoPlane` asset beside the word
 
 **Pin behaviour:** `ConfigStore.pinPopover` (General settings) still provides the saved default for keeping the popover open, but the header also has a transient pin button (`ConfigStore.temporaryPinPopover`). The button shows `pin` when off and `pin.fill` with an accent treatment when engaged. It only affects the currently open popover, resets on close, and is ORed with the saved setting when AppDelegate chooses `.transient` versus `.semitransient`. After sidebar/context menus finish tracking, AppDelegate re-checks this effective pin state and closes the popover if the app is inactive and neither pin is engaged. While a popover is visible, AppDelegate also installs a temporary global mouse monitor so an unpinned popover that escaped via SwiftUI context-menu tracking closes on the next click in another app; the monitor is removed as soon as the popover closes.
 
+**Native file picker lifecycle:** clicking the bottom drop zone opens an `NSOpenPanel` attached to the popover. Because that panel is a separate native window, `openFilePicker` temporarily enables `ConfigStore.temporaryPinPopover` before presenting it, then restores the previous transient-pin state when the user chooses Open or Cancel. This prevents the outside-click monitor from closing the popover underneath the panel and invalidating its modal session, which previously made both windows disappear and prevented the picker from reopening until ShareMaster restarted.
+
 ## Drag and drop
 
 Two drop surfaces:
