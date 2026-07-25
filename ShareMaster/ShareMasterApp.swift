@@ -41,18 +41,24 @@ struct ShareMasterApp: App {
 }
 
 extension Notification.Name {
-    /// Posted when files are dropped directly on the menu bar icon.
-    /// userInfo: ["urls": [URL]]
-    static let statusItemDidReceiveDrop = Notification.Name("ShareMaster.statusItemDidReceiveDrop")
-
     /// Posted when an upload batch finishes and its confirmation has been shown.
     /// userInfo: ["success": Bool]
     static let uploadDidFinish = Notification.Name("ShareMaster.uploadDidFinish")
 }
 
+enum PopoverPresentationMode: Hashable {
+    case browser
+    case destinationDrop
+}
+
+@Observable
+final class PopoverPresentationModel {
+    var mode: PopoverPresentationMode = .browser
+}
+
 /// Transparent overlay on the status item button that accepts file drags.
-/// Hovering a drag over the icon opens the popover so the user can drop on a
-/// specific destination; dropping on the icon itself uploads to the current one.
+/// Hovering a drag over the icon opens the compact destination picker; its
+/// destination rows own the actual drop targets.
 final class StatusItemDragView: NSView {
     var onDragEntered: (() -> Void)?
     var onRightClick: (() -> Void)?
@@ -69,14 +75,6 @@ final class StatusItemDragView: NSView {
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         onDragEntered?()
         return .copy
-    }
-
-    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
-        guard let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL],
-              !urls.isEmpty else { return false }
-        NotificationCenter.default.post(name: .statusItemDidReceiveDrop, object: nil, userInfo: ["urls": urls])
-        return true
     }
 
     // This view sits on top of the status bar button, so forward clicks to it.
@@ -102,6 +100,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// True while the popover is open because a drag hovered over the menu bar
     /// icon (rather than a click). Used to auto-close it once the upload ends.
     private var popoverOpenedByDrag = false
+    private let popoverPresentation = PopoverPresentationModel()
     private var popoverTeardown: DispatchWorkItem?
     private var outsideClickMonitor: Any?
     
@@ -122,14 +121,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             button.action = #selector(togglePopover)
             button.target = self
 
-            // Accept file drags on the icon: hovering opens the popover,
-            // dropping uploads to the currently selected destination.
+            // Hovering a file drag over the icon opens the compact destination
+            // picker. The drag continues into the popover and lands on a row.
             let dragView = StatusItemDragView(frame: button.bounds)
             dragView.autoresizingMask = [.width, .height]
             dragView.onDragEntered = { [weak self] in
                 guard let self else { return }
+                self.popoverPresentation.mode = .destinationDrop
+                self.popoverOpenedByDrag = true
                 if self.popover?.isShown != true {
-                    self.popoverOpenedByDrag = true
                     self.showPopover()
                 }
             }
@@ -202,6 +202,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // Clear the drag flag so a later click-opened popover doesn't
             // auto-close after an unrelated upload.
             self?.popoverOpenedByDrag = false
+            self?.popoverPresentation.mode = .browser
             self?.stopOutsideClickMonitor()
             ConfigStore.shared.temporaryPinPopover = false
             self?.schedulePopoverTeardown()
@@ -209,7 +210,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func makePopoverContentViewController() -> NSViewController {
-        let contentView = ContentView()
+        let contentView = ContentView(popoverPresentation: popoverPresentation)
             .modelContainer(modelContainer!)
             .environment(\.openSettingsAction, OpenSettingsAction { [weak self] in
                 self?.openSettings()
@@ -257,6 +258,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             popover.performClose(nil)
         } else {
             popoverOpenedByDrag = false
+            popoverPresentation.mode = .browser
             showPopover()
         }
     }

@@ -45,9 +45,11 @@ struct ContentView: View {
     @Environment(\.openSettings) private var openNativeSettings
 
     var config = ConfigStore.shared
+    var popoverPresentation = PopoverPresentationModel()
 
     @State private var selectedDestinationID: UUID?
     @State private var dropTargetID: UUID?
+    @State private var dragUploadDestination: Destination?
     @State private var isTargeted = false
     @State private var isUploading = false
     @State private var uploadTasks: [UploadTask] = []
@@ -94,37 +96,55 @@ struct ContentView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            Divider()
-
-            if destinations.isEmpty {
-                notConfiguredView
+        Group {
+            if popoverPresentation.mode == .destinationDrop {
+                destinationDropPicker
             } else {
-                breadcrumbHeaderBar
-                Divider()
-                HStack(spacing: 0) {
-                    if sidebarCollapsed {
-                        collapsedRail
-                            .frame(width: 46)
-                    } else {
-                        sidebar
-                            .frame(width: 190)
-                    }
+                VStack(spacing: 0) {
+                    header
                     Divider()
-                    detail
+
+                    if destinations.isEmpty {
+                        notConfiguredView
+                    } else {
+                        breadcrumbHeaderBar
+                        Divider()
+                        HStack(spacing: 0) {
+                            if sidebarCollapsed {
+                                collapsedRail
+                                    .frame(width: 46)
+                            } else {
+                                sidebar
+                                    .frame(width: 190)
+                            }
+                            Divider()
+                            detail
+                        }
+                    }
                 }
+                .frame(width: 780, height: 580, alignment: .top)
             }
         }
-        .frame(width: 780, height: 580, alignment: .top)
-        .task {
+        .task(id: popoverPresentation.mode) {
             // Popover content is rebuilt on each open, so this also picks up
             // config changes synced from other devices via iCloud Keychain.
             config.revealHidden = false
+            config.refreshFromCloud()
+            guard popoverPresentation.mode == .browser else {
+                // The SwiftUI hierarchy is cached briefly after the popover
+                // closes. Start every new drag-open with a fresh destination
+                // list instead of retaining the previous upload's status.
+                if !isUploading {
+                    dragUploadDestination = nil
+                    uploadTasks = []
+                    errorMessage = nil
+                    dropTargetID = nil
+                }
+                return
+            }
             // The redesign always shows the file table (no collapsed state), so
             // keep the loading gate open.
             config.recentsExpanded = true
-            config.refreshFromCloud()
             if selectedDestinationID == nil {
                 let remembered = config.lastSelectedDestinationID
                 selectedDestinationID = destinations.first { $0.id == remembered }?.id ?? destinations.first?.id
@@ -135,7 +155,9 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             isAppActive = true
             config.refreshFromCloud()
-            startForegroundReload()
+            if popoverPresentation.mode == .browser {
+                startForegroundReload()
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
             isAppActive = false
@@ -144,9 +166,10 @@ struct ContentView: View {
             isLoadingList = false
         }
         .onChange(of: config.recentsExpanded) { _, expanded in
-            if expanded { startForegroundReload() }
+            if popoverPresentation.mode == .browser, expanded { startForegroundReload() }
         }
         .onChange(of: config.browserPaneMode) { _, _ in
+            guard popoverPresentation.mode == .browser else { return }
             // Switching Browse ↔ Recent shows a different listing — clear and
             // spin rather than flashing the previous mode's rows.
             browseFolders = []
@@ -165,23 +188,17 @@ struct ContentView: View {
             if let id = selectedDestinationID { config.setBrowseLocation(newValue, for: id) }
         }
         .onChange(of: browseSortOverride) { _, _ in
-            if config.recentsExpanded && config.browserPaneMode == .browse {
+            if popoverPresentation.mode == .browser,
+               config.recentsExpanded,
+               config.browserPaneMode == .browse {
                 startForegroundBrowseLoad()
             }
         }
         .onChange(of: config.destinations) { _, _ in
             // Editing a destination (public URL base, link mode, expiry, bucket…)
             // invalidates the resolved links, so reload the visible section.
-            if config.recentsExpanded { startForegroundReload() }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .statusItemDidReceiveDrop)) { note in
-            // Files dropped directly on the menu bar icon go to the current
-            // destination, into the folder currently open in the browser.
-            guard !isUploading,
-                  let urls = note.userInfo?["urls"] as? [URL],
-                  let destination = selectedDestination else { return }
-            Task { @MainActor in
-                await uploadFiles(urls, to: destination, keyPrefix: uploadKeyPrefix)
+            if popoverPresentation.mode == .browser, config.recentsExpanded {
+                startForegroundReload()
             }
         }
         .alert("New Folder", isPresented: $showNewFolderPrompt) {
@@ -223,6 +240,180 @@ struct ContentView: View {
     /// Browse mode, or nil (the destination's configured root) in Recent (All).
     private var uploadKeyPrefix: String? {
         config.browserPaneMode == .browse ? browsePrefix : nil
+    }
+
+    // MARK: - Drag-opened destination picker
+
+    private var destinationDropPicker: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 9) {
+                ShareMasterLogo()
+                    .frame(width: 30, height: 30)
+                Text("ShareMaster")
+                    .font(.system(size: 16, weight: .semibold))
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 11)
+
+            Divider()
+
+            if dragUploadDestination != nil, errorMessage == nil {
+                dragUploadStatus
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Drop files to a destination")
+                        .font(.system(size: 17, weight: .semibold))
+                        .padding(.horizontal, 16)
+                        .padding(.top, 15)
+                        .padding(.bottom, 10)
+
+                    if let errorMessage {
+                        Label(errorMessage, systemImage: "exclamationmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 8)
+                    }
+
+                    if destinations.isEmpty {
+                        Text("No destinations are configured.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        ScrollView {
+                            LazyVStack(spacing: 3) {
+                                ForEach(destinations) { destination in
+                                    dragDestinationRow(destination)
+                                }
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.bottom, 10)
+                        }
+                    }
+                }
+            }
+        }
+        .frame(width: 360, height: destinationDropPickerHeight, alignment: .top)
+    }
+
+    private var destinationDropPickerHeight: CGFloat {
+        if dragUploadDestination != nil, errorMessage == nil {
+            return 220
+        }
+        let visibleRows = min(max(destinations.count, 1), 6)
+        let errorHeight: CGFloat = errorMessage == nil ? 0 : 30
+        return min(420, 104 + CGFloat(visibleRows * 45) + errorHeight)
+    }
+
+    private func dragDestinationRow(_ destination: Destination) -> some View {
+        DestinationRow(
+            destination: destination,
+            isDropTarget: dropTargetID == destination.id
+        )
+        .contentShape(Rectangle())
+        .onDrop(of: [.fileURL, .image], isTargeted: Binding(
+            get: { dropTargetID == destination.id },
+            set: { targeted in
+                if targeted {
+                    dropTargetID = destination.id
+                } else if dropTargetID == destination.id {
+                    dropTargetID = nil
+                }
+            }
+        )) { providers in
+            guard !isUploading else { return false }
+            NSApp.activate(ignoringOtherApps: true)
+            errorMessage = nil
+            dragUploadDestination = destination
+            dropTargetID = nil
+            handleDrop(providers, to: destination)
+            return true
+        }
+    }
+
+    private var dragUploadStatus: some View {
+        let destinationName = dragUploadDestination?.name.isEmpty == false
+            ? dragUploadDestination!.name
+            : "destination"
+
+        return VStack(spacing: 13) {
+            Spacer(minLength: 8)
+
+            if dragUploadAllCompleted {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 34))
+                    .foregroundStyle(Color(nsColor: .systemGreen))
+            } else {
+                ZStack {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(Color.accentColor)
+                    ProgressView(value: max(dragUploadProgress, 0.02))
+                        .progressViewStyle(.circular)
+                        .controlSize(.large)
+                }
+                .frame(width: 38, height: 38)
+            }
+
+            VStack(spacing: 4) {
+                Text(dragUploadStatusTitle(destinationName: destinationName))
+                    .font(.system(size: 15, weight: .semibold))
+                    .lineLimit(1)
+
+                Text(dragUploadStatusDetail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            if !dragUploadAllCompleted {
+                ProgressView(value: dragUploadProgress)
+                    .progressViewStyle(.linear)
+                    .frame(width: 240)
+            }
+
+            Spacer(minLength: 8)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal, 20)
+    }
+
+    private var dragUploadCompletedCount: Int {
+        uploadTasks.filter {
+            if case .completed = $0.status { return true }
+            return false
+        }.count
+    }
+
+    private var dragUploadProgress: Double {
+        guard !uploadTasks.isEmpty else { return 0 }
+        return uploadTasks.reduce(0) { $0 + $1.progress } / Double(uploadTasks.count)
+    }
+
+    private var dragUploadAllCompleted: Bool {
+        !uploadTasks.isEmpty && dragUploadCompletedCount == uploadTasks.count
+    }
+
+    private func dragUploadStatusTitle(destinationName: String) -> String {
+        if dragUploadAllCompleted {
+            return uploadTasks.count == 1 ? "Uploaded to \(destinationName)" : "Uploaded \(uploadTasks.count) files"
+        }
+        return uploadTasks.isEmpty ? "Preparing upload…" : "Uploading to \(destinationName)…"
+    }
+
+    private var dragUploadStatusDetail: String {
+        if dragUploadAllCompleted {
+            return dragUploadDestination?.copyOnUpload == true
+                ? (uploadTasks.count == 1 ? "Link copied to clipboard" : "Links copied to clipboard")
+                : "Upload complete"
+        }
+        guard !uploadTasks.isEmpty else { return "Reading dropped files" }
+        if uploadTasks.count == 1 {
+            return uploadTasks.first?.filename ?? ""
+        }
+        return "\(min(dragUploadCompletedCount + 1, uploadTasks.count)) of \(uploadTasks.count)"
     }
 
     // MARK: - Header
@@ -935,8 +1126,13 @@ struct ContentView: View {
 
     private static func resolveDroppedFileURL(from provider: NSItemProvider, completion: @escaping (URL?) -> Void) {
         provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-            if let url = Self.fileURL(from: item) {
-                completion(url)
+            if let url = Self.fileURL(from: item),
+               let stableURL = Self.copyDroppedFile(
+                   from: url,
+                   typeIdentifier: UTType.fileURL.identifier,
+                   suggestedName: provider.suggestedName
+               ) {
+                completion(stableURL)
                 return
             }
             Self.loadPromisedFile(from: provider, completion: completion)
@@ -958,7 +1154,11 @@ struct ContentView: View {
             let typeIdentifier = candidateTypes[index]
             provider.loadFileRepresentation(forTypeIdentifier: typeIdentifier) { url, _ in
                 guard let url,
-                      let stableURL = Self.copyPromisedDrop(url, typeIdentifier: typeIdentifier, suggestedName: provider.suggestedName) else {
+                      let stableURL = Self.copyDroppedFile(
+                          from: url,
+                          typeIdentifier: typeIdentifier,
+                          suggestedName: provider.suggestedName
+                      ) else {
                     attempt(index + 1)
                     return
                 }
@@ -969,10 +1169,18 @@ struct ContentView: View {
         attempt(0)
     }
 
-    private static func copyPromisedDrop(_ url: URL, typeIdentifier: String, suggestedName: String?) -> URL? {
+    /// Copies an item-provider URL while its sandbox extension is still valid.
+    /// Finder and promised-file providers may revoke their temporary URL as
+    /// soon as the callback returns, while uploads continue asynchronously.
+    private static func copyDroppedFile(
+        from url: URL,
+        typeIdentifier: String,
+        suggestedName: String?
+    ) -> URL? {
         let fileManager = FileManager.default
         let dropDirectory = fileManager.temporaryDirectory.appendingPathComponent("ShareMasterDrops", isDirectory: true)
-        try? fileManager.createDirectory(at: dropDirectory, withIntermediateDirectories: true)
+        let itemDirectory = dropDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try? fileManager.createDirectory(at: itemDirectory, withIntermediateDirectories: true)
 
         let sourceExtension = url.pathExtension
         let typeExtension = UTType(typeIdentifier)?.preferredFilenameExtension ?? ""
@@ -983,7 +1191,13 @@ struct ContentView: View {
             filename += ".\(fallbackExtension)"
         }
 
-        let destination = dropDirectory.appendingPathComponent("\(UUID().uuidString)-\(filename)")
+        let destination = itemDirectory.appendingPathComponent(filename)
+        let didAccessFile = url.startAccessingSecurityScopedResource()
+        defer {
+            if didAccessFile {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
         do {
             try fileManager.copyItem(at: url, to: destination)
             return destination
@@ -1111,8 +1325,11 @@ struct ContentView: View {
                 }
 
             } catch {
-                uploadTasks[index].status = .failed(error.localizedDescription)
-                errorMessage = "Some uploads failed"
+                let message = error.localizedDescription
+                uploadTasks[index].status = .failed(message)
+                if errorMessage == nil {
+                    errorMessage = message
+                }
             }
         }
 
