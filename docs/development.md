@@ -19,6 +19,18 @@ pkill -x ShareMaster; open ~/Library/Developer/Xcode/DerivedData/ShareMaster-*/B
 
 The build is **zero-warning** — keep it that way. Pass `-allowProvisioningUpdates` if provisioning errors appear.
 
+### Reprovisioning the iPhone app
+
+Physical-device builds made with the free Personal Team profile expire after seven days. To refresh the app and share extension profiles, install the new build over the existing app, and launch it:
+
+```sh
+./scripts/reprovision_ios.sh
+```
+
+The script reads the device UDID and optional build settings from `.env.ios.local`. That populated file is ignored by Git; `.env.ios.example` documents the available settings. Apple credentials are not stored in either file—Xcode uses its signed-in account and the certificate in Keychain.
+
+The iPhone must be unlocked and available over USB or paired Wi-Fi. A newly issued profile may need phone-side approval under **Settings → General → VPN & Device Management → Developer App → Trust** before the first launch.
+
 ## Signing
 
 Debug builds sign with the developer's **Apple Development certificate**. Do **not** reintroduce an ad-hoc `CODE_SIGN_IDENTITY = "-"` override — ad-hoc re-signing invalidates keychain access and caused a keychain prompt on every rebuild. The team (`HU9TH52NNC`) is a free personal team: no CloudKit/KVS capabilities (which is why sync rides iCloud Keychain — see [Sync](sync.md)), no notarised distribution.

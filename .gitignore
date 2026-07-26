@@ -11,6 +11,8 @@ dist/
 # File Types
 *.xcuserstate
 
+# Local device/developer settings
+.env.ios.local
+
 # Plans (local only)
 plans/*.md
-
