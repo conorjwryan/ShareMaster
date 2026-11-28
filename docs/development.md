@@ -29,7 +29,9 @@ Physical-device builds made with the free Personal Team profile expire after sev
 
 The script reads the device UDID and optional build settings from `.env.ios.local`. That populated file is ignored by Git; `.env.ios.example` documents the available settings. Apple credentials are not stored in either file—Xcode uses its signed-in account and the certificate in Keychain.
 
-The iPhone must be unlocked and available over USB or paired Wi-Fi. A newly issued profile may need phone-side approval under **Settings → General → VPN & Device Management → Developer App → Trust** before the first launch.
+The iPhone must be unlocked and available over USB or paired Wi-Fi. A newly issued profile does not normally require another trust prompt when it uses the same Apple Development certificate and team: trust is associated with the developer identity, not the provisioning-profile UUID. A successful `devicectl` launch without a warning is therefore a valid reprovisioning result.
+
+Phone-side approval may be required again if the development certificate or team changes, the certificate is renewed or revoked, iOS clears the stored trust state, or launch reports that the profile has not been explicitly trusted. Compare the previous and refreshed profiles' developer-certificate fingerprints when diagnosing this case. If approval is required, use **Settings → General → VPN & Device Management → Developer App → Trust**; Xcode and `devicectl` cannot grant it.
 
 ## Signing
 
