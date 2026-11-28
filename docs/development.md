@@ -33,6 +33,10 @@ The iPhone must be unlocked and available over USB or paired Wi-Fi. A newly issu
 
 Phone-side approval may be required again if the development certificate or team changes, the certificate is renewed or revoked, iOS clears the stored trust state, or launch reports that the profile has not been explicitly trusted. Compare the previous and refreshed profiles' developer-certificate fingerprints when diagnosing this case. If approval is required, use **Settings → General → VPN & Device Management → Developer App → Trust**; Xcode and `devicectl` cannot grant it.
 
+For weekly renewal, preserve the existing valid certificate, team, bundle identifiers, entitlements, and installed data. Do not revoke or recreate certificates, uninstall the app, or clear developer trust to refresh a seven-day profile. Compare the app and share extension profiles before and after renewal. If Xcode reuses near-expiry profiles, move only their matching cache entries aside with backups and rebuild using automatic provisioning.
+
+The combined launch error mentioning an invalid signature, inadequate entitlements **or** an untrusted profile is not proof that trust is missing. Before requesting phone-side approval, verify both signatures, profile dates, phone UDID inclusion, entitlements, and certificate continuity in a build targeted at the physical device. A successful launch needs no further trust step.
+
 ## Signing
 
 Debug builds sign with the developer's **Apple Development certificate**. Do **not** reintroduce an ad-hoc `CODE_SIGN_IDENTITY = "-"` override — ad-hoc re-signing invalidates keychain access and caused a keychain prompt on every rebuild. The team (`HU9TH52NNC`) is a free personal team: no CloudKit/KVS capabilities (which is why sync rides iCloud Keychain — see [Sync](sync.md)), no notarised distribution.

@@ -91,9 +91,12 @@ if [[ "$IOS_LAUNCH_AFTER_INSTALL" == "true" ]]; then
     printf '%s\n' "$LAUNCH_OUTPUT" >&2
     if [[ "$LAUNCH_OUTPUT" == *"profile has not been explicitly trusted"* ]]; then
       echo >&2
-      echo "The new profile must be trusted on the iPhone:" >&2
+      echo "This launch error can indicate a signing, entitlement, or developer-trust problem." >&2
+      echo "Before requesting trust, verify the app and share extension signatures, profile dates," >&2
+      echo "phone UDID inclusion, entitlements, and certificate/team continuity (see AGENTS.md)." >&2
+      echo "If developer trust is still required after those checks, approve it on the iPhone:" >&2
       echo "Settings > General > VPN & Device Management > Developer App > Trust" >&2
-      echo "After trusting it, open ShareMaster normally." >&2
+      echo "Then retry launch. Weekly profile renewal alone normally needs no new trust approval." >&2
       exit 2
     fi
     exit "$LAUNCH_STATUS"
